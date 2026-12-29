@@ -56,7 +56,9 @@ export function ProjectDetail() {
       setSiteDescription("");
       toast.success("Site added");
     } catch (err) {
-      setError(getErrorMessage(err, "Could not save this site. Please check the polygon and try again."));
+      setError(
+        getErrorMessage(err, "Could not save this site. Please check the polygon and try again."),
+      );
     } finally {
       setIsSubmitting(false);
     }

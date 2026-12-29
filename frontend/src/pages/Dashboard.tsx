@@ -82,7 +82,11 @@ export function Dashboard() {
       ) : projects.length === 0 ? (
         <div className="empty-state">
           <p>No projects yet. Create your first carbon or biodiversity project to get started.</p>
-          <button type="button" className="btn btn-primary" onClick={() => setEditingProject("new")}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setEditingProject("new")}
+          >
             <Plus size={16} /> New project
           </button>
         </div>

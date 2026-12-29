@@ -39,7 +39,10 @@ export function clearToken(): void {
 }
 
 /** Extracts a human-readable message from an API error, falling back to a generic one. */
-export function getErrorMessage(error: unknown, fallback = "Something went wrong. Please try again."): string {
+export function getErrorMessage(
+  error: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
   if (axios.isAxiosError(error)) {
     const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail;
     if (typeof detail === "string") return detail;
@@ -47,7 +50,8 @@ export function getErrorMessage(error: unknown, fallback = "Something went wrong
       const first = detail[0] as { msg?: string };
       if (typeof first?.msg === "string") return first.msg;
     }
-    if (error.code === "ERR_NETWORK") return "Could not reach the server. Check your connection and try again.";
+    if (error.code === "ERR_NETWORK")
+      return "Could not reach the server. Check your connection and try again.";
   }
   return fallback;
 }
