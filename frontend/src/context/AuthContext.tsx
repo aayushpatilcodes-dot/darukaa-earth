@@ -1,6 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { fetchCurrentUser, login as apiLogin, register as apiRegister } from "../api/endpoints";
+import {
+  fetchCurrentUser,
+  login as apiLogin,
+  register as apiRegister,
+  startDemo as apiStartDemo,
+} from "../api/endpoints";
 import { clearToken, getToken, setToken, UNAUTHORIZED_EVENT } from "../api/client";
 import type { User } from "../types";
 import { AuthContext } from "./authContextValue";
@@ -41,13 +46,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(response.user);
   }
 
+  async function startDemo() {
+    const response = await apiStartDemo();
+    setToken(response.access_token);
+    setUser(response.user);
+  }
+
   function logout() {
     clearToken();
     setUser(null);
   }
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, isLoading, login, register, startDemo, logout }}>
       {children}
     </AuthContext.Provider>
   );

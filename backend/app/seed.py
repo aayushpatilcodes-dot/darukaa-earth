@@ -3,6 +3,8 @@
 Run with: python -m app.seed
 """
 
+from sqlalchemy.orm import Session
+
 from app.auth import hash_password
 from app.database import Base, SessionLocal, engine
 from app.geo import geojson_to_wkb, polygon_area_hectares
@@ -42,6 +44,37 @@ SITE_POLYGONS = [
 ]
 
 
+def create_demo_project(db: Session, user: User) -> Project:
+    """Adds the sample project, its sites and their simulated metrics to a user's account."""
+    project = Project(
+        name="Rajaji Reforestation Initiative",
+        description=(
+            "Community-led reforestation and biodiversity monitoring "
+            "project bordering Rajaji National Park."
+        ),
+        project_type=ProjectType.mixed,
+        owner_id=user.id,
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+
+    for polygon in SITE_POLYGONS:
+        geojson = {"type": "Polygon", "coordinates": polygon["coordinates"]}
+        site = Site(
+            project_id=project.id,
+            name=polygon["name"],
+            description="Demo monitoring site with simulated satellite-derived metrics.",
+            geom=geojson_to_wkb(geojson),
+            area_hectares=polygon_area_hectares(geojson),
+        )
+        db.add(site)
+        db.commit()
+        db.refresh(site)
+        _seed_mock_metrics(db, site)
+    return project
+
+
 def run() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
@@ -60,33 +93,7 @@ def run() -> None:
 
         project = db.query(Project).filter(Project.owner_id == user.id).first()
         if not project:
-            project = Project(
-                name="Rajaji Reforestation Initiative",
-                description=(
-                    "Community-led reforestation and biodiversity monitoring "
-                    "project bordering Rajaji National Park."
-                ),
-                project_type=ProjectType.mixed,
-                owner_id=user.id,
-            )
-            db.add(project)
-            db.commit()
-            db.refresh(project)
-
-            for polygon in SITE_POLYGONS:
-                geojson = {"type": "Polygon", "coordinates": polygon["coordinates"]}
-                site = Site(
-                    project_id=project.id,
-                    name=polygon["name"],
-                    description="Demo monitoring site with simulated satellite-derived metrics.",
-                    geom=geojson_to_wkb(geojson),
-                    area_hectares=polygon_area_hectares(geojson),
-                )
-                db.add(site)
-                db.commit()
-                db.refresh(site)
-                _seed_mock_metrics(db, site)
-
+            project = create_demo_project(db, user)
             print(f"Created demo project '{project.name}' with {len(SITE_POLYGONS)} sites.")
         else:
             print("Demo data already present, skipping.")

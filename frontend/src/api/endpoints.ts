@@ -29,6 +29,12 @@ export async function login(email: string, password: string): Promise<AuthRespon
   return data;
 }
 
+/** Signs in to a new private guest account that already contains sample data. */
+export async function startDemo(): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>("/api/auth/demo");
+  return data;
+}
+
 export async function fetchCurrentUser(): Promise<User> {
   const { data } = await apiClient.get<User>("/api/auth/me");
   return data;
