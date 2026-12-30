@@ -7,6 +7,9 @@ index, canopy cover) tracked over time.
 
 Built for the Darukaa.Earth Full-Stack Developer Hackathon Challenge.
 
+**Live app:** https://darukaa-earth-two-psi.vercel.app — click "Try the demo without an account"
+for an instant guest login with a pre-populated sample project, or register your own account.
+
 ## Table of contents
 
 - [Architecture](#architecture)
@@ -17,6 +20,7 @@ Built for the Darukaa.Earth Full-Stack Developer Hackathon Challenge.
 - [Pre-commit hooks](#pre-commit-hooks--code-quality)
 - [CI/CD pipeline](#cicd-pipeline)
 - [Deployment](#deployment)
+- [Inspecting the live data in Neon](#inspecting-the-live-data-in-neon)
 - [Data sources](#data-sources)
 - [Trade-offs & design decisions](#trade-offs--design-decisions)
 
@@ -66,7 +70,7 @@ Vercel project with a Neon Postgres database — see
 | Frontend       | React 18 + TypeScript + Vite               | Fast dev server, strict typing catches API/shape mismatches early                       |
 | Mapping        | Mapbox GL JS + `@mapbox/mapbox-gl-draw`    | Required by the brief; `mapbox-gl-draw` gives polygon drawing/editing for free          |
 | Charting       | Chart.js (`react-chartjs-2`)               | Lightweight, good time-series line charts, simpler than Highcharts' licensing for a demo |
-| Backend        | FastAPI (Python 3.11)                      | Async-capable, automatic OpenAPI docs, first-class Pydantic validation                  |
+| Backend        | FastAPI (Python 3.11 in Docker / 3.12 on Vercel) | Async-capable, automatic OpenAPI docs, first-class Pydantic validation             |
 | ORM            | SQLAlchemy 2.0 + GeoAlchemy2               | Typed models, and GeoAlchemy2 is the standard PostGIS integration for SQLAlchemy        |
 | Auth           | JWT (`python-jose`) + `passlib[bcrypt]`    | Required by the brief; stateless auth, easy to verify on every request                  |
 | Database       | PostgreSQL 16 + PostGIS 3.4                 | Required by the brief; native geometry type + spatial indexing                          |
@@ -255,20 +259,89 @@ The whole app runs as **one Vercel project**: the React build is served as stati
 FastAPI backend runs as a Python function (`api/index.py`) on the same domain. The database is a
 [Neon](https://neon.tech) Postgres with PostGIS.
 
+### How the pieces fit together
+
+- **Build.** `vercel.json`'s `installCommand`/`buildCommand` run `npm ci` and `vite build` inside
+  `frontend/`, and the static output (`frontend/dist`) is served as the site's root.
+- **API routing.** `vercel.json`'s `rewrites` send every `/api/*` request to the Python function at
+  `api/index.py`, and everything else to `index.html` (so client-side routing in the React SPA
+  works on a hard refresh/deep link).
+- **The function itself** (`api/index.py`) adds `backend/` to `sys.path`, imports the real FastAPI
+  app from `backend/app/main.py`, and — on each cold start — calls
+  `backend/app/migrate.py::upgrade_to_head()`, which runs `alembic upgrade head` in-process. This
+  is what applies the schema (and `CREATE EXTENSION IF NOT EXISTS postgis`, from the initial
+  migration) the first time the function boots against a new database; it's a no-op on every
+  later cold start once the schema is current.
+- **Database connections** use `NullPool` (`backend/app/database.py`) rather than a persistent
+  connection pool, because a serverless function instance can be frozen/recycled between
+  requests — holding an idle pooled connection open across invocations would eventually exhaust
+  Neon's connection limit. Each invocation opens and cleanly closes its own connection instead.
+- **Config** (`backend/app/config.py`) reads `DATABASE_URL` from the environment. If
+  `JWT_SECRET_KEY` isn't set, and the function detects it's running on Vercel (`VERCEL` env var),
+  it derives a stable secret by hashing the database URL — so a real secret always exists in
+  production even if you never set one explicitly, but you still get a clear startup error if
+  `DATABASE_URL` itself is missing.
+
+### Setting it up from scratch
+
 1. In Vercel, import this repository. Keep the root directory as is; `vercel.json` has the build
    settings.
-2. In the project's **Storage** tab, create a Neon Postgres database and connect it. This sets
-   `DATABASE_URL`.
-3. Under **Settings → Environment Variables**, add `VITE_MAPBOX_TOKEN` (your public Mapbox token,
-   starting with `pk.`). Limit the token to your site's URL in your Mapbox account.
-   `JWT_SECRET_KEY` is optional; without it a secret is derived from the database URL.
-4. Redeploy. Migrations, including `CREATE EXTENSION postgis`, run when the backend first starts.
+2. In the project's **Storage** tab, add a Neon Postgres database and connect it to the project.
+   This is supposed to auto-populate `DATABASE_URL` in **Settings → Environment Variables** — but
+   in practice this auto-injected value can end up missing or corrupted for a Python runtime
+   project (we hit this directly: the integration-managed variable repeatedly failed to parse as a
+   valid SQLAlchemy URL). If registration/login fail with a `DATABASE_URL is not set` or
+   `Could not parse SQLAlchemy URL` error in **Logs**, the reliable fix is to delete that
+   integration-managed variable and add it back manually: open the Neon database's **Getting
+   Started** page, click **Show secret** on the `.env.local` tab, copy only the value after
+   `DATABASE_URL=` (just the `postgresql://...` string, no quotes, no prefix), and add it as a
+   plain new Environment Variable scoped to **Production**.
+3. Also add `VITE_MAPBOX_TOKEN` (your public Mapbox token, starting with `pk.`) under **Settings →
+   Environment Variables**. Limit the token to your site's URL in your Mapbox account.
+   `JWT_SECRET_KEY` is optional — see above.
+4. Enable PostGIS on the database once: Neon's **Query** tab (with "Read-only" unchecked) or the
+   Neon Console's **SQL Editor**, running `CREATE EXTENSION IF NOT EXISTS postgis;`. (The
+   in-code migration also tries to create the extension, but doing it explicitly once up front
+   avoids relying on the function's DB role having `CREATE EXTENSION` privileges on first boot.)
+5. Redeploy (uncheck "Use existing Build Cache" if you just changed an environment variable — env
+   vars are baked in at build/cold-start time, not hot-reloaded into already-running functions).
 
-"Try the demo without an account" on the sign-in page creates a private guest account with sample
-data. Guest accounts are deleted after 7 days.
+"Try the demo without an account" on the sign-in page (`POST /api/auth/demo`,
+`backend/app/routers/auth.py`) creates a private guest account (`<random>@guest.darukaa.earth`)
+with a seeded sample project, capped at 300 new guests/day. Guest accounts older than 7 days are
+opportunistically deleted on the next `/api/auth/demo` call.
 
-`render.yaml` and `frontend/vercel.json` still support the earlier split setup (API on Render,
-frontend on Vercel).
+`render.yaml` and `frontend/vercel.json` still exist from an earlier split setup (API on Render,
+frontend on Vercel as two separate projects/services) and are unused by the current single-project
+deployment above — kept only as a reference for that alternative topology.
+
+## Inspecting the live data in Neon
+
+To look at what's actually stored, open the Neon project (via the Vercel **Storage** tab → **Open
+in Neon**, or directly at [console.neon.tech](https://console.neon.tech)):
+
+- **Data Editor** (left sidebar → **Tables**) gives a spreadsheet-style view of every table:
+  `users`, `projects`, `sites`, `site_metrics`, plus PostGIS's own bookkeeping tables
+  (`spatial_ref_sys`, `geometry_columns`, `geography_columns`) and `alembic_version` (tracks which
+  migration has been applied). Password hashes in `users.hashed_password` are bcrypt — never the
+  plaintext password.
+- **`sites.geom` is binary**, not human-readable, in the Data Editor — it's a native PostGIS
+  geometry value. To see a site's actual polygon coordinates, use the **SQL Editor** instead and
+  run:
+  ```sql
+  SELECT id, name, area_hectares, ST_AsGeoJSON(geom) AS geometry
+  FROM sites;
+  ```
+  `ST_AsGeoJSON` converts the stored geometry into the same GeoJSON shape the frontend sends/
+  receives over the API (see `backend/app/geo.py::wkb_to_geojson`).
+- **`site_metrics`** is a long/narrow table — one row per `(site_id, metric_type, recorded_on)` —
+  so a quick way to see one site's full time series is:
+  ```sql
+  SELECT metric_type, recorded_on, value
+  FROM site_metrics
+  WHERE site_id = '<a site id from the sites table>'
+  ORDER BY metric_type, recorded_on;
+  ```
 
 ## Data sources
 
